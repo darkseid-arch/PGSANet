@@ -1,4 +1,4 @@
-"""Paper-derived PGSANet; implementation choices are listed in docs/IMPLEMENTATION.md."""
+"""PGSANet: Physics-Guided Spectrum-Adaptive Network. See docs/IMPLEMENTATION.md for module configuration."""
 import math
 import torch
 from torch import nn
