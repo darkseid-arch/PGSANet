@@ -11,3 +11,4 @@ predictions/
 *.npz
 .DS_Store
 Thumbs.db
+outputs/
