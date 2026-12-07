@@ -2,6 +2,7 @@ import json
 import random
 import numpy as np
 import torch
+from gpu_runtime import Precision, floats, require_device
 from .metrics import SegmentationMetrics
 
 
@@ -28,7 +29,8 @@ def load_checkpoint(path, device):
         return torch.load(path, map_location=device)
 
 
-def run_epoch(model, loader, criterion, device, optimizer=None):
+def run_epoch(model, loader, criterion, device, optimizer=None, precision=None):
+    precision = precision or Precision(device, "fp32")
     model.train(optimizer is not None)
     metric = SegmentationMetrics(model.head[-1].out_channels)
     loss_total, samples = 0., 0
@@ -37,14 +39,14 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
             image, target, prior = image.to(device), target.to(device), prior.to(device)
             if optimizer is not None:
                 optimizer.zero_grad(set_to_none=True)
-            result = model(image, prior)
+            with precision.autocast():
+                result = model(image, prior)
+            result = floats(result)
             loss, _ = criterion(result, target)
             if not torch.isfinite(loss):
                 raise FloatingPointError('Non-finite loss')
             if optimizer is not None:
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 5., error_if_nonfinite=True)
-                optimizer.step()
+                precision.backward_step(loss, optimizer, model.parameters(), 5.)
             metric.update(result['logits'].argmax(1), target)
             loss_total += float(loss.detach())*len(image)
             samples += len(image)
