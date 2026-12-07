@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 import numpy as np
 import torch
+from gpu_runtime import Precision, floats, require_device
 from torch.utils.data import DataLoader
 from pgsanet import PGSANet
 from pgsanet.data import SonarDataset, check_disjoint, class_weights
@@ -20,7 +21,10 @@ def main():
     parser.add_argument('--output', default='runs/experiment')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--resume')
+    parser.add_argument('--precision', choices=['fp32', 'fp16', 'bf16'], default='fp32')
     args = parser.parse_args()
+    args.device = str(require_device(args.device))
+    precision = Precision(args.device, args.precision)
     cfg = read_config(args.config)
     seed_all(cfg['seed'])
     out = Path(args.output)
@@ -45,6 +49,7 @@ def main():
             raise ValueError('Resume manifests must match saved manifests')
         model.load_state_dict(saved['model'])
         optimizer.load_state_dict(saved['optimizer'])
+        precision.restore(saved)
         scheduler.load_state_dict(saved['scheduler'])
         start, best, stale, multiplier = saved['epoch']+1, saved['best'], saved['stale'], saved['lr_multiplier']
         random.setstate(saved['rng_python'])
@@ -59,8 +64,8 @@ def main():
     if cfg['prior_mode'] == 'demo':
         print('DEMO image-derived proxies enabled: this is not calibrated physics or paper reproduction.')
     for epoch in range(start, cfg['epochs']):
-        training = run_epoch(model, loaders[0], criterion, args.device, optimizer)
-        validation = run_epoch(model, loaders[1], criterion, args.device)
+        training = run_epoch(model, loaders[0], criterion, args.device, optimizer, precision=precision)
+        validation = run_epoch(model, loaders[1], criterion, args.device, precision=precision)
         score = validation[cfg['monitor']]
         if score is None:
             raise ValueError('Validation set has no valid labeled pixels')
@@ -85,7 +90,7 @@ def main():
                  'train_rows': train.rows, 'val_rows': val.rows,
                  'rng_python': random.getstate(), 'rng_numpy': np.random.get_state(),
                  'rng_torch': torch.get_rng_state(),
-                 'rng_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None}
+                 'rng_cuda': torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None, **precision.state()}
         torch.save(state, out/'last.pt')
         if improved:
             torch.save(state, out/'best.pt')
